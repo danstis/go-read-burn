@@ -5,7 +5,9 @@ import (
 	"html/template"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -66,6 +68,39 @@ func TestIndexHandler(t *testing.T) {
 	if rr.Body.String() != expected {
 		t.Errorf("handler returned unexpected body: got %v want %v",
 			rr.Body.String(), expected)
+	}
+}
+
+func TestCreateHandler_InputValidation(t *testing.T) {
+	form := func(text string) string {
+		return "inputText=" + url.QueryEscape(text)
+	}
+	tests := []struct {
+		name string
+		body string
+		want int
+	}{
+		{"4000 characters", form(strings.Repeat("a", 4000)), http.StatusOK},
+		{"4001 characters", form(strings.Repeat("a", 4001)), http.StatusBadRequest},
+		{"multibyte characters", form(strings.Repeat("界", 4000)), http.StatusOK},
+		{"emoji at limit", form(strings.Repeat("😀", 2000)), http.StatusOK},
+		{"emoji over limit", form(strings.Repeat("😀", 2000) + "a"), http.StatusBadRequest},
+		{"CRLF at limit", form(strings.Repeat("a", 3999) + "\r\n"), http.StatusOK},
+		{"CRLF over limit", form(strings.Repeat("a", 4000) + "\r\n"), http.StatusBadRequest},
+		{"malformed form", "inputText=%ZZ", http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/create", strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rr := httptest.NewRecorder()
+
+			CreateHandler(rr, req)
+
+			if rr.Code != tt.want {
+				t.Errorf("status = %d, want %d", rr.Code, tt.want)
+			}
+		})
 	}
 }
 
