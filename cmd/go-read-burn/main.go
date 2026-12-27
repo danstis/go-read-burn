@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/boltdb/bolt"
 	"github.com/gorilla/mux"
@@ -92,8 +94,7 @@ func setupRoutes(r *mux.Router) {
 	r.HandleFunc("/", IndexHandler)
 	r.HandleFunc("/create", CreateHandler).Methods("POST")
 	r.HandleFunc("/get/{key}", SecretHandler)
-	s := http.StripPrefix("/static/", http.FileServer(http.FS(static)))
-	r.PathPrefix("/static/").Handler(s)
+	r.PathPrefix("/static/").Handler(http.FileServer(http.FS(static)))
 	http.Handle("/", r)
 }
 
@@ -159,6 +160,19 @@ func IndexHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func CreateHandler(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form data", http.StatusBadRequest)
+		return
+	}
+	input := strings.ReplaceAll(r.PostForm.Get("inputText"), "\r\n", "\n")
+	length := 0
+	for _, char := range input {
+		length += utf16.RuneLen(char)
+		if length > 4000 {
+			http.Error(w, "Input exceeds 4000 characters", http.StatusBadRequest)
+			return
+		}
+	}
 	fmt.Fprintf(w, "Create")
 }
 

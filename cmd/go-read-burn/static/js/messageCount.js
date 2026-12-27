@@ -1,10 +1,13 @@
-const text_max = 8000;
-$("#input_count").html("Password or secret (0 / " + text_max + " chars):");
+const input = document.getElementById("inputText");
+const counter = document.getElementById("input_count");
 
-$("#inputText").keyup(function () {
-  let text_length = $("#inputText").val().length;
+function updateCounter() {
+  const used = input.value.length;
+  const remaining = input.maxLength - used;
+  counter.textContent = `${used} / ${input.maxLength} characters`;
+  counter.classList.toggle("text-warning", remaining >= 0 && remaining < 100);
+  counter.classList.toggle("text-danger", remaining < 0);
+}
 
-  $("#input_count").html(
-    "Password or secret (" + text_length + " / " + text_max + " chars):"
-  );
-});
+input.addEventListener("input", updateCounter);
+updateCounter();
