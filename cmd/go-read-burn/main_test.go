@@ -7,7 +7,77 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
+
+	"github.com/gorilla/mux"
 )
+
+func TestServerConfig(t *testing.T) {
+	t.Setenv("GRB_LISTEN_HOST", "127.0.0.1")
+	t.Setenv("GRB_LISTEN_PORT", "8080")
+	t.Setenv("GRB_DB_PATH", "test.db")
+	router := mux.NewRouter()
+
+	config, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := createServer(config.ListenHost, config.ListenPort, router)
+
+	if config.DBPath != "test.db" {
+		t.Errorf("unexpected database path %q", config.DBPath)
+	}
+	if server.Addr != "127.0.0.1:8080" || server.Handler != router {
+		t.Errorf("unexpected server address or handler: %q, %T", server.Addr, server.Handler)
+	}
+	if server.ReadTimeout != 15*time.Second || server.WriteTimeout != 15*time.Second {
+		t.Errorf("unexpected read/write timeouts: %v, %v", server.ReadTimeout, server.WriteTimeout)
+	}
+}
+
+func TestSetupRoutes(t *testing.T) {
+	previousMux, previousTemplates := http.DefaultServeMux, templates
+	t.Cleanup(func() {
+		http.DefaultServeMux, templates = previousMux, previousTemplates
+	})
+	http.DefaultServeMux = http.NewServeMux()
+	templates = template.Must(parseTemplates())
+	router := mux.NewRouter()
+	setupRoutes(router)
+
+	tests := []struct {
+		path   string
+		status int
+		asset  string
+	}{
+		{"/", http.StatusOK, ""},
+		{"/static/css/app.css", http.StatusOK, "static/css/app.css"},
+		{"/static/js/messageCount.js", http.StatusOK, "static/js/messageCount.js"},
+		{"/static/missing.css", http.StatusNotFound, ""},
+		{"/create", http.StatusMethodNotAllowed, ""},
+		{"/missing", http.StatusNotFound, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+
+			if rec.Code != tt.status {
+				t.Fatalf("got status %d, want %d", rec.Code, tt.status)
+			}
+			if tt.asset != "" {
+				want, err := static.ReadFile(tt.asset)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(rec.Body.Bytes(), want) {
+					t.Errorf("response differs from embedded %s", tt.asset)
+				}
+			}
+		})
+	}
+}
 
 func TestCreateDBDir(t *testing.T) {
 	// Create a temporary directory for testing

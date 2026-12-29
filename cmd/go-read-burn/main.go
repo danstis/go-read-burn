@@ -92,8 +92,7 @@ func setupRoutes(r *mux.Router) {
 	r.HandleFunc("/", IndexHandler)
 	r.HandleFunc("/create", CreateHandler).Methods("POST")
 	r.HandleFunc("/get/{key}", SecretHandler)
-	s := http.StripPrefix("/static/", http.FileServer(http.FS(static)))
-	r.PathPrefix("/static/").Handler(s)
+	r.PathPrefix("/static/").Handler(http.FileServer(http.FS(static)))
 	http.Handle("/", r)
 }
 
