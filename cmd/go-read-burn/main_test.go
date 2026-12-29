@@ -2,12 +2,121 @@ package main
 
 import (
 	"bytes"
+	"embed"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
+
+	"github.com/gorilla/mux"
 )
+
+func TestLoadConfig(t *testing.T) {
+	// An empty value is not the same as an unset variable. Save the
+	// caller's environment with Setenv before removing each override.
+	for _, key := range []string{"GRB_DB_PATH", "GRB_LISTEN_HOST", "GRB_LISTEN_PORT"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tests := []struct {
+		name string
+		env  map[string]string
+		want Config
+	}{
+		{
+			name: "defaults",
+			want: Config{DBPath: "db/secrets.db", ListenHost: "0.0.0.0", ListenPort: "80"},
+		},
+		{
+			name: "port override preserves other defaults",
+			env:  map[string]string{"GRB_LISTEN_PORT": "8080"},
+			want: Config{DBPath: "db/secrets.db", ListenHost: "0.0.0.0", ListenPort: "8080"},
+		},
+		{
+			name: "all overrides",
+			env: map[string]string{
+				"GRB_DB_PATH":     "custom/test.db",
+				"GRB_LISTEN_HOST": "127.0.0.1",
+				"GRB_LISTEN_PORT": "9000",
+			},
+			want: Config{DBPath: "custom/test.db", ListenHost: "127.0.0.1", ListenPort: "9000"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+
+			got, err := loadConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("loadConfig() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseTemplates(t *testing.T) {
+	pages, err := parseTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		data map[string]string
+		want string
+	}{
+		{"index.html", nil, `<form`},
+		{"link.html", map[string]string{"ShareURL": "https://example.invalid/get/demo"}, `value="https://example.invalid/get/demo"`},
+		{"secret.html", map[string]string{"Secret": "sample text"}, "sample text"},
+		{"error.html", map[string]string{"Error": "A & B"}, "A &amp; B"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var body bytes.Buffer
+			if err := pages.ExecuteTemplate(&body, tt.name, tt.data); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(body.Bytes(), []byte(tt.want)) {
+				t.Errorf("rendered page missing %q", tt.want)
+			}
+		})
+	}
+}
+
+func TestParseTemplates_MissingViews(t *testing.T) {
+	original := views
+	t.Cleanup(func() { views = original })
+	views = embed.FS{}
+
+	if _, err := parseTemplates(); err == nil {
+		t.Error("parseTemplates() succeeded without any embedded views")
+	}
+}
+
+func TestCreateServer(t *testing.T) {
+	router := mux.NewRouter()
+	srv := createServer("127.0.0.1", "8080", router)
+
+	if srv.Addr != "127.0.0.1:8080" {
+		t.Errorf("Addr = %q, want 127.0.0.1:8080", srv.Addr)
+	}
+	if srv.Handler != router {
+		t.Error("server does not use the supplied router")
+	}
+	if srv.ReadTimeout != 15*time.Second || srv.WriteTimeout != 15*time.Second {
+		t.Errorf("read/write timeouts = %v/%v, want 15s each", srv.ReadTimeout, srv.WriteTimeout)
+	}
+}
 
 func TestCreateDBDir(t *testing.T) {
 	// Create a temporary directory for testing
